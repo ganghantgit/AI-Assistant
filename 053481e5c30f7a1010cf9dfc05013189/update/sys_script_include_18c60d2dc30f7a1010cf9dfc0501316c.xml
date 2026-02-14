@@ -1,0 +1,180 @@
+<?xml version="1.0" encoding="UTF-8"?><record_update table="sys_script_include">
+    <sys_script_include action="INSERT_OR_UPDATE">
+        <access>package_private</access>
+        <active>true</active>
+        <api_name>x_12784_ai_assis_0.AIAssistantAPI</api_name>
+        <caller_access/>
+        <client_callable>false</client_callable>
+        <description/>
+        <mobile_callable>false</mobile_callable>
+        <name>AIAssistantAPI</name>
+        <sandbox_callable>false</sandbox_callable>
+        <script><![CDATA[var AIAssistantAPI = Class.create();
+AIAssistantAPI.prototype = {
+    initialize: function() {
+        // Use a consistent property name
+        this.apiKey = gs.getProperty('x_12784_ai_assis_0.APIKey');
+        // Make model configurable; default to Gemini 1.5 Pro
+        this.model  = gs.getProperty('x_12784_ai_assis_0.GeminiModel', 'gemini-2.5-flash');
+
+        // Pre-configured REST Message:
+        // Name: x_12784_ai_assis_0.Gemini API
+        // Method: generate_response
+        // Endpoint (recommended): https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent
+        // Path variable: model
+        this.restMessage = new sn_ws.RESTMessageV2('x_12784_ai_assis_0.Gemini API', 'generate_response');
+
+        // If your REST Message endpoint is NOT templated with ${model}, uncomment:
+        // this.restMessage.setEndpoint('https://generativelanguage.googleapis.com/v1beta/models/' + this.model + ':generateContent');
+    },
+
+    // --- Public methods ---
+
+    // Method for generating code snippets
+    generateCodeSnippet: function(userPrompt) {
+        var systemPrompt = "You are a ServiceNow development expert. Provide precise JavaScript code snippets for ServiceNow based on the user's request. Only return code, no conversational text, unless it's an error. If you need to explain, use comments within the code.";
+        return this._callAI(systemPrompt, userPrompt);
+    },
+
+    // Method for data analysis
+    analyzeData: function(userPrompt, jsonData) {
+        var systemPrompt = "You are an analytical assistant for ServiceNow data. Summarize, find trends, or answer questions based on the provided JSON data. Be concise and insightful.";
+        var fullPrompt = "User Request: " + userPrompt + "\nData (JSON format):\n" + JSON.stringify(jsonData, null, 2);
+        return this._callAI(systemPrompt, fullPrompt);
+    },
+
+    // --- Core call using your exact Gemini format ---
+    _callAI: function(systemPrompt, userPrompt) {
+        if (!this.apiKey) {
+            return {
+                success: false,
+                message: "Gemini API Key not configured (sys_property: x_12784_ai_assis_0.APIKey)."
+            };
+        }
+
+        // Headers for Gemini API
+       // this.restMessage.setHttpHeader('x-goog-api-key', this.apiKey);
+        //this.restMessage.setHttpHeader('Content-Type', 'application/json');
+
+        // If your REST Message has a ${model} path variable, set it here:
+        try {
+            this.restMessage.setStringParameterNoEscape('model', this.model);
+        } catch (e) {
+            // Ignore if the REST message isn't templated; endpoint may be hard-coded above.
+        }
+
+        // Combine system + user into one "user" message per your chosen schema
+        var combinedText = "System Instruction: " + systemPrompt + "\n\nUser Question: " + userPrompt;
+
+        var body = {
+            "contents": [
+                {
+                    "role": "user",
+                    "parts": [
+                        { "text": combinedText }
+                    ]
+                }
+            ],
+            "generationConfig": {
+                "maxOutputTokens": 2000,
+                "temperature": 0.7
+            }
+        };
+
+        this.restMessage.setRequestBody(JSON.stringify(body));
+
+        var response, httpStatus, responseBody;
+        try {
+            response = this.restMessage.execute();
+            httpStatus = response.getStatusCode();
+            responseBody = response.getBody();
+        } catch (ex) {
+            gs.error('Gemini call failed: ' + ex.message);
+            return {
+                success: false,
+                message: 'Gemini call failed: ' + ex.message
+            };
+        }
+
+        if (httpStatus === 200) {
+            try {
+                var jsonResponse = JSON.parse(responseBody);
+
+                // Gemini success shape: candidates[0].content.parts[0].text
+                if (jsonResponse.candidates && jsonResponse.candidates.length > 0) {
+                    var candidate = jsonResponse.candidates[0];
+                    var text = '';
+                    if (candidate.content && candidate.content.parts && candidate.content.parts.length > 0) {
+                        var firstPart = candidate.content.parts[0];
+                        text = (firstPart && firstPart.text) ? firstPart.text : '';
+                    }
+
+                    if (text) {
+                        return { success: true, message: text };
+                    }
+                    return {
+                        success: false,
+                        message: "AI response contained no text parts. Raw: " + responseBody
+                    };
+                } else {
+                    return {
+                        success: false,
+                        message: "AI response format unexpected: no candidates found. Raw: " + responseBody
+                    };
+                }
+            } catch (e) {
+                return {
+                    success: false,
+                    message: "Failed to parse AI response: " + e.message + ". Raw: " + responseBody
+                };
+            }
+        } else {
+            return {
+                success: false,
+                message: "Gemini API call failed with status " + httpStatus + ". Response: " + responseBody
+            };
+        }
+    },
+
+    // Helper to fetch data for analysis (example)
+    fetchDataForAnalysis: function(tableName, query, limit) {
+        var data = [];
+        var gr = new GlideRecord(tableName);
+        if (query) {
+            gr.addEncodedQuery(query);
+        }
+        gr.setLimit(limit || 100);
+        gr.query();
+
+        while (gr.next()) {
+            var record = {};
+            var fields = gr.getFields();
+            for (var i = 0; i < fields.size(); i++) {
+                var fieldName = fields.get(i).getName();
+                // Exclude some system fields
+                if (fieldName != 'sys_meta' && fieldName != 'sys_id' && fieldName != 'sys_mod_count') {
+                    record[fieldName] = gr.getValue(fieldName);
+                }
+            }
+            data.push(record);
+        }
+        return data;
+    },
+
+    type: 'AIAssistantAPI'
+};
+``]]></script>
+        <sys_class_name>sys_script_include</sys_class_name>
+        <sys_created_by>admin</sys_created_by>
+        <sys_created_on>2026-02-13 17:21:28</sys_created_on>
+        <sys_id>18c60d2dc30f7a1010cf9dfc0501316c</sys_id>
+        <sys_mod_count>6</sys_mod_count>
+        <sys_name>AIAssistantAPI</sys_name>
+        <sys_package display_value="AI Assistant" source="x_12784_ai_assis_0">053481e5c30f7a1010cf9dfc05013189</sys_package>
+        <sys_policy>read</sys_policy>
+        <sys_scope display_value="AI Assistant">053481e5c30f7a1010cf9dfc05013189</sys_scope>
+        <sys_update_name>sys_script_include_18c60d2dc30f7a1010cf9dfc0501316c</sys_update_name>
+        <sys_updated_by>gandhi.n</sys_updated_by>
+        <sys_updated_on>2026-02-14 05:13:31</sys_updated_on>
+    </sys_script_include>
+</record_update>

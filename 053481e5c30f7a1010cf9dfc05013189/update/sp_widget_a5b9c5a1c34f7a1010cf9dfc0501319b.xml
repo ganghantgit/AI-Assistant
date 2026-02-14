@@ -1,0 +1,250 @@
+<?xml version="1.0" encoding="UTF-8"?><record_update table="sp_widget">
+    <sp_widget action="INSERT_OR_UPDATE">
+        <category>custom</category>
+        <client_script><![CDATA[function AIAssistantChat($scope, $element, $timeout, spUtil) {
+  var c = this;
+  c.messages = [];
+  c.data.promptInput = '';
+  c.data.isProcessing = false;
+
+  c.submitPrompt = function () {
+    if (!c.data.promptInput || c.data.isProcessing)
+      return;
+
+    var userPrompt = c.data.promptInput;
+
+    // Show user’s message immediately
+    c.messages.push({ type: 'user', content: userPrompt });
+
+    c.data.promptInput = '';
+    c.data.isProcessing = true;
+
+    // Scroll down
+    $timeout(function () {
+      var chatWindow = $element.find('.chat-window');
+      if (chatWindow && chatWindow[0])
+        chatWindow.scrollTop(chatWindow[0].scrollHeight);
+    }, 100);
+
+    // Use get() and pass payload
+    c.server.get({
+      userPrompt: userPrompt
+    }).then(function (res) {
+      c.data.isProcessing = false;
+
+      var d = (res && res.data) ? res.data : {};
+
+      if (d.success && d.response) {
+        // Plain text; template can use ng-bind for safety
+        c.messages.push({ type: 'ai', content: d.response });
+      } else if (d.errorMessage) {
+        c.messages.push({ type: 'ai', content: 'Error: ' + d.errorMessage });
+      } else {
+        c.messages.push({ type: 'ai', content: 'Unknown error occurred.' });
+      }
+
+      // Scroll again after response
+      $timeout(function () {
+        var chatWindow = $element.find('.chat-window');
+        if (chatWindow && chatWindow[0])
+          chatWindow.scrollTop(chatWindow[0].scrollHeight);
+      }, 100);
+
+    }, function (err) {
+      // Failure path
+      c.data.isProcessing = false;
+      var msg = (err && err.data && (err.data.error || err.data.message)) || 'Unknown error occurred.';
+      c.messages.push({ type: 'ai', content: 'Error: ' + msg });
+    });
+  };
+}]]></client_script>
+        <controller_as>c</controller_as>
+        <css>.chat-window {&#13;
+        height: 400px;&#13;
+        overflow-y: auto;&#13;
+        border: 1px solid #ddd;&#13;
+        padding: 15px;&#13;
+        margin-bottom: 15px;&#13;
+        background-color: #f9f9f9;&#13;
+        border-radius: 4px;&#13;
+    }&#13;
+    .message-item {&#13;
+        margin-bottom: 10px;&#13;
+    }&#13;
+    .user-message {&#13;
+        background-color: #dcf8c6;&#13;
+        padding: 8px 12px;&#13;
+        border-radius: 15px;&#13;
+        float: right;&#13;
+        max-width: 80%;&#13;
+        word-wrap: break-word;&#13;
+    }&#13;
+    .ai-message {&#13;
+        background-color: #e0e0e0;&#13;
+        padding: 8px 12px;&#13;
+        border-radius: 15px;&#13;
+        float: left;&#13;
+        max-width: 80%;&#13;
+        word-wrap: break-word;&#13;
+    }&#13;
+    .message-content {&#13;
+        white-space: pre-wrap; /* Preserves formatting for code */&#13;
+    }&#13;
+    pre {&#13;
+        background-color: #333;&#13;
+        color: #f0f0f0;&#13;
+        padding: 10px;&#13;
+        border-radius: 5px;&#13;
+        overflow-x: auto;&#13;
+    }&#13;
+    code {&#13;
+        font-family: monospace;&#13;
+    }</css>
+        <data_table>sp_instance</data_table>
+        <demo_data/>
+        <description/>
+        <docs/>
+        <field_list/>
+        <has_preview>false</has_preview>
+        <id>ai_assistant_chat</id>
+        <internal>false</internal>
+        <link><![CDATA[function link(scope, element, attrs, controller) {
+  
+}]]></link>
+        <name>AI Assistant Chat</name>
+        <option_schema/>
+        <public>false</public>
+        <roles/>
+        <script><![CDATA[(function() {
+    // Expecting client to POST: { userPrompt: "..." }
+    data.success = false;
+    data.response = '';          // unified name for UI binding
+    data.requestType = '';
+    data.errorMessage = '';
+
+    // Quick guard
+    if (!input || !input.userPrompt) {
+        data.errorMessage = 'No prompt provided.';
+        return;
+    }
+
+    var prompt = ('' + input.userPrompt).trim();
+    if (!prompt) {
+        data.errorMessage = 'Prompt is empty.';
+        return;
+    }
+
+    // Instantiate your Script Include
+    var aiAPI = new x_12784_ai_assis_0.AIAssistantAPI();
+
+    var respObj = null;
+    var requestType = '';
+
+    // Simple routing (you can make this smarter later)
+    var lower = prompt.toLowerCase();
+    try {
+        if (lower.includes('code') || lower.includes('script') || lower.includes('gliderecord') || lower.includes('javascript')) {
+            requestType = 'Code Snippet';
+            respObj = aiAPI.generateCodeSnippet(prompt);
+        } else if (lower.includes('analyze') || lower.includes('summary') || lower.includes('trend') || lower.includes('report')) {
+            requestType = 'Data Analysis';
+
+            // Example fetch: you can parse the prompt to choose table/query dynamically.
+            var tableName = 'incident';
+            var query = 'active=true^ORDERBYDESCnumber';
+            var limit = 50;
+
+            var dataToAnalyze = aiAPI.fetchDataForAnalysis(tableName, query, limit);
+            var contextPrompt = "Analyze the following ServiceNow incident data (first " + limit + " records). " + prompt;
+            respObj = aiAPI.analyzeData(contextPrompt, dataToAnalyze);
+        } else {
+            // General question → still okay to call a general “expert” style
+            requestType = 'General Question';
+            // Reuse the code generator persona or you can add a new method in your Script Include
+            respObj = aiAPI.generateCodeSnippet("As a ServiceNow expert, answer the following: " + prompt);
+        }
+    } catch (ex) {
+        respObj = { success: false, message: 'Server error while invoking AI: ' + ex.message };
+    }
+
+    // Normalize the response object
+    if (!respObj || typeof respObj !== 'object') {
+        respObj = { success: false, message: 'No response object returned from AI call.' };
+    }
+    var messageText = respObj.message || '';
+
+    // Persist to your table regardless of success/failure
+    try {
+        var grAIRequest = new GlideRecord('x_12784_ai_assis_0_ai_request');
+        grAIRequest.initialize();
+        grAIRequest.user_prompt = prompt;
+        grAIRequest.ai_response = messageText;   // store whatever came back
+        grAIRequest.request_type = requestType;
+        grAIRequest.user = gs.getUserID();
+
+        if (respObj.success === true) {
+            grAIRequest.status = 'Completed';
+        } else {
+            grAIRequest.status = 'Failed';
+            grAIRequest.error_message = messageText || 'Unknown AI error';
+        }
+        grAIRequest.insert();
+    } catch (ex2) {
+        // Don’t block the UI if audit insert fails
+        gs.error('AI Request log insert failed: ' + ex2.message);
+    }
+
+    // Prepare data for UI
+    data.requestType = requestType;
+
+    if (respObj.success === true && messageText) {
+        data.success = true;
+        data.response = messageText;     // <— use this in your template
+    } else {
+        data.success = false;
+        data.errorMessage = messageText || 'AI returned no content.';
+    }
+})();]]></script>
+        <servicenow>false</servicenow>
+        <sys_class_name>sp_widget</sys_class_name>
+        <sys_created_by>admin</sys_created_by>
+        <sys_created_on>2026-02-13 17:25:26</sys_created_on>
+        <sys_id>a5b9c5a1c34f7a1010cf9dfc0501319b</sys_id>
+        <sys_mod_count>7</sys_mod_count>
+        <sys_name>AI Assistant Chat</sys_name>
+        <sys_package display_value="AI Assistant" source="x_12784_ai_assis_0">053481e5c30f7a1010cf9dfc05013189</sys_package>
+        <sys_policy/>
+        <sys_scope display_value="AI Assistant">053481e5c30f7a1010cf9dfc05013189</sys_scope>
+        <sys_update_name>sp_widget_a5b9c5a1c34f7a1010cf9dfc0501319b</sys_update_name>
+        <sys_updated_by>gandhi.n</sys_updated_by>
+        <sys_updated_on>2026-02-14 11:30:25</sys_updated_on>
+        <template><![CDATA[<div class="panel panel-default">
+        <div class="panel-heading">
+            <h3 class="panel-title">AI Assistant</h3>
+        </div>
+        <div class="panel-body">
+            <div class="chat-window">
+                <div ng-repeat="message in c.messages track by $index" class="message-item">
+                    <div ng-class="{'user-message': message.type === 'user', 'ai-message': message.type === 'ai'}">
+                        <div class="message-content" ng-bind-html="message.content"></div>
+                        <small ng-if="message.type === 'user'" class="text-muted pull-right">You</small>
+                        <small ng-if="message.type === 'ai'" class="text-muted pull-left">AI Assistant</small>
+                    </div>
+                    <div class="clearfix"></div>
+                </div>
+                <div ng-if="c.data.isProcessing" class="text-center">
+                    <i class="fa fa-spinner fa-spin"></i> Processing...
+                </div>
+            </div>
+            <form ng-submit="c.submitPrompt()">
+                <div class="input-group">
+                    <input type="text" class="form-control" ng-model="c.data.promptInput" placeholder="Ask for code or data analysis..." ng-disabled="c.data.isProcessing">
+                    <span class="input-group-btn">
+                        <button class="btn btn-primary" type="submit" ng-disabled="!c.data.promptInput || c.data.isProcessing">Send</button>
+                    </span>
+                </div>
+            </form>
+        </div>
+    </div>]]></template>
+    </sp_widget>
+</record_update>
